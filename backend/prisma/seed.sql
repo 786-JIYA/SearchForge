@@ -1,0 +1,23 @@
+
+-- =====================================================================
+-- SearchForge V1: Initial seed data
+--
+-- V1 currently requires no global reference-data records.
+--
+-- Users:
+--   Created through the registration workflow.
+--
+-- Workspaces:
+--   Created through the workspace creation workflow.
+--
+-- Workspace categories and tags:
+--   Created within their respective workspaces.
+--
+-- Application configuration:
+--   Managed through validated environment configuration.
+--
+-- No demo accounts, hardcoded credentials, V2 settings,
+-- retention policies or agent configuration are seeded here.
+--
+-- This file is intentionally empty.
+-- =====================================================================
