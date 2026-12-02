@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -10,4 +5,635 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+// =====================================================================
+// ENUMS
+// =====================================================================
+
+enum PlatformRole {
+  USER
+  PLATFORM_ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WorkspaceStatus {
+  ACTIVE
+  SOFT_DELETED
+}
+
+enum WorkspaceRole {
+  OWNER
+  MEMBER
+}
+
+enum MemberStatus {
+  ACTIVE
+  REMOVED
+  LEFT
+}
+
+enum DocumentFormat {
+  PDF
+  DOCX
+  TXT
+  MD
+}
+
+enum DocumentStatus {
+  ACTIVE
+  SOFT_DELETED
+}
+
+enum IndexingStatus {
+  PENDING
+  BUILDING
+  INDEXED
+  FAILED
+}
+
+enum UploadAttemptStatus {
+  RECEIVED
+  SCANNING
+  QUARANTINED
+  EXTRACTING
+  ACCEPTED
+  REJECTED_INVALID
+  REJECTED_DUPLICATE
+  REJECTED_MALWARE
+  REJECTED_EXTRACTION
+  REJECTED_STALE
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum ScanVerdict {
+  CLEAN
+  MALICIOUS
+  UNSCANNED
+}
+
+enum AttemptStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum GenerationStatus {
+  BUILDING
+  READY
+  RETIRED
+  FAILED
+}
+
+enum MatchMode {
+  ANY
+  ALL
+}
+
+enum AnswerStatus {
+  COMPLETED
+  INSUFFICIENT_EVIDENCE
+  NO_RESULTS
+  LLM_UNAVAILABLE
+  FAILED
+}
+
+// =====================================================================
+// 1. IDENTITY AND AUTHENTICATION
+// =====================================================================
+
+model User {
+  id              String        @id @default(uuid()) @db.Uuid
+  email           String        @unique
+  passwordHash    String
+  name            String
+  jobTitle        String?
+  bio             String?
+  platformRole    PlatformRole  @default(USER)
+  accountStatus   AccountStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  sessions                Session[]
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
+
+  workspacesCreated  Workspace[]       @relation("WorkspaceCreatedBy")
+  memberships        WorkspaceMember[] @relation("MemberUser")
+  membershipsRemoved WorkspaceMember[] @relation("MemberRemovedBy")
+
+  documentsCreated Document[]              @relation("DocumentCreatedBy")
+  versionsUploaded DocumentVersion[]       @relation("VersionUploadedBy")
+  uploadAttempts   DocumentUploadAttempt[] @relation("UploadAttemptUploadedBy")
+
+  workspaceDocumentsRemoved WorkspaceDocument[] @relation("WorkspaceDocumentDeletedBy")
+
+  searchHistory SearchHistory[]
+  answers       GeneratedAnswer[]
+
+  @@index([accountStatus])
+}
+
+model Session {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  tokenHash    String    @unique
+  familyId     String    @db.Uuid
+  replacedById String?   @unique @db.Uuid
+  replacedAt   DateTime?
+  deviceInfo   String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy Session? @relation("SessionRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   Session? @relation("SessionRotation")
+
+  @@index([userId, revokedAt])
+  @@index([familyId, revokedAt])
+  @@index([expiresAt])
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// =====================================================================
+// 2. WORKSPACES AND MEMBERSHIP
+// =====================================================================
+
+model Workspace {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  status      WorkspaceStatus @default(ACTIVE)
+  createdById String?         @db.Uuid
+  deletedAt   DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  createdBy User? @relation("WorkspaceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  members        WorkspaceMember[]
+  documents      WorkspaceDocument[]
+  categories     WorkspaceCategory[]
+  tags           WorkspaceTag[]
+  uploadAttempts DocumentUploadAttempt[]
+  searchHistory  SearchHistory[]
+  answers        GeneratedAnswer[]
+
+  @@index([status, deletedAt])
+}
+
+model WorkspaceMember {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  role        WorkspaceRole @default(MEMBER)
+  status      MemberStatus  @default(ACTIVE)
+  joinedAt    DateTime      @default(now())
+  leftAt      DateTime?
+  removedAt   DateTime?
+  removedById String?       @db.Uuid
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation("MemberUser", fields: [userId], references: [id], onDelete: Restrict)
+  removedBy User?     @relation("MemberRemovedBy", fields: [removedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+  @@index([userId, status])
+  @@index([removedById])
+}
+
+// =====================================================================
+// 3. DOCUMENTS AND VERSIONS
+// =====================================================================
+
+model Document {
+  id                 String         @id @default(uuid()) @db.Uuid
+  title              String
+  description        String?
+  status             DocumentStatus @default(ACTIVE)
+  createdById        String?        @db.Uuid
+  deletedAt          DateTime?
+  activeGenerationId String?        @unique @db.Uuid
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  createdBy User? @relation("DocumentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  activeGeneration DocumentIndexGeneration? @relation("ActiveGeneration", fields: [activeGenerationId], references: [id], onDelete: Restrict)
+
+  versions       DocumentVersion[]
+  workspaceLinks WorkspaceDocument[]
+  uploadAttempts DocumentUploadAttempt[]
+
+  @@index([status, deletedAt])
+}
+
+model DocumentVersion {
+  id             String         @id @default(uuid()) @db.Uuid
+  documentId     String         @db.Uuid
+  versionNumber  Int
+  versionLabel   String?
+  fileKey        String
+  sha256         String
+  format         DocumentFormat
+  fileSize       BigInt
+  uploadedById   String?        @db.Uuid
+  indexingStatus IndexingStatus @default(PENDING)
+  createdAt      DateTime       @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  uploadedBy User? @relation("VersionUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  text          DocumentVersionText?
+  passages      DocumentPassage[]
+  generations   DocumentIndexGeneration[]
+  indexingJobs  IndexingJob[]
+  scanJobs      MalwareScanJob[]
+  answerSources AnswerSource[]
+
+  acceptedFrom DocumentUploadAttempt? @relation("AcceptedVersion")
+
+  @@unique([documentId, versionNumber])
+  @@index([sha256])
+  @@index([uploadedById])
+}
+
+model DocumentVersionText {
+  documentVersionId String @id @db.Uuid
+  text              String
+
+  version DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+}
+
+model WorkspaceDocument {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  documentId  String    @db.Uuid
+  categoryId  String?   @db.Uuid
+  deletedAt   DateTime?
+  deletedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  document  Document  @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  category WorkspaceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  deletedBy User? @relation("WorkspaceDocumentDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  tags WorkspaceDocumentTag[]
+
+  @@unique([workspaceId, documentId])
+  @@index([workspaceId, deletedAt])
+  @@index([documentId])
+  @@index([deletedById])
+}
+
+model DocumentUploadAttempt {
+  id                String              @id @default(uuid()) @db.Uuid
+  workspaceId       String              @db.Uuid
+  uploadedById      String?             @db.Uuid
+  documentId        String?             @db.Uuid
+  baseVersionNumber Int?
+  originalFileName  String
+  format            DocumentFormat?
+  fileSize          BigInt
+  sha256            String
+  originalFileKey   String?
+  status            UploadAttemptStatus @default(RECEIVED)
+  rejectionCode     String?
+  acceptedVersionId String?             @unique @db.Uuid
+  retentionUntil    DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  uploadedBy User? @relation("UploadAttemptUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  document Document? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+
+  acceptedVersion DocumentVersion? @relation("AcceptedVersion", fields: [acceptedVersionId], references: [id], onDelete: SetNull)
+
+  scanJobs       MalwareScanJob[]
+  processingJobs DocumentProcessingJob[]
+
+  @@index([workspaceId, sha256])
+  @@index([uploadedById])
+  @@index([documentId])
+  @@index([status, createdAt])
+  @@index([retentionUntil])
+}
+
+// =====================================================================
+// 4. DOCUMENT ORGANIZATION
+// =====================================================================
+
+model WorkspaceCategory {
+  id             String   @id @default(uuid()) @db.Uuid
+  workspaceId    String   @db.Uuid
+  name           String
+  nameNormalized String
+  createdAt      DateTime @default(now())
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  documents WorkspaceDocument[]
+
+  @@unique([workspaceId, nameNormalized])
+}
+
+model WorkspaceTag {
+  id             String   @id @default(uuid()) @db.Uuid
+  workspaceId    String   @db.Uuid
+  name           String
+  nameNormalized String
+  createdAt      DateTime @default(now())
+
+  workspace Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  documents WorkspaceDocumentTag[]
+
+  @@unique([workspaceId, nameNormalized])
+}
+
+model WorkspaceDocumentTag {
+  id                  String @id @default(uuid()) @db.Uuid
+  workspaceDocumentId String @db.Uuid
+  tagId               String @db.Uuid
+
+  workspaceDocument WorkspaceDocument @relation(fields: [workspaceDocumentId], references: [id], onDelete: Cascade)
+  tag               WorkspaceTag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceDocumentId, tagId])
+  @@index([tagId])
+}
+
+// =====================================================================
+// 5. MALWARE SCANNING AND DOCUMENT PROCESSING
+// =====================================================================
+
+model MalwareScanJob {
+  id                String       @id @default(uuid()) @db.Uuid
+  uploadAttemptId   String?      @db.Uuid
+  documentVersionId String?      @db.Uuid
+  status            JobStatus    @default(PENDING)
+  verdict           ScanVerdict?
+  attemptCount      Int          @default(0)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  uploadAttempt   DocumentUploadAttempt? @relation(fields: [uploadAttemptId], references: [id], onDelete: Cascade)
+  documentVersion DocumentVersion?       @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+
+  attempts MalwareScanAttempt[]
+
+  @@unique([uploadAttemptId])
+  @@index([status, createdAt])
+}
+
+model MalwareScanAttempt {
+  id            String        @id @default(uuid()) @db.Uuid
+  jobId         String        @db.Uuid
+  attemptNumber Int
+  status        AttemptStatus @default(RUNNING)
+  safeError     String?
+  startedAt     DateTime      @default(now())
+  completedAt   DateTime?
+
+  job MalwareScanJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, attemptNumber])
+}
+
+model DocumentProcessingJob {
+  id              String    @id @default(uuid()) @db.Uuid
+  uploadAttemptId String    @db.Uuid
+  status          JobStatus @default(PENDING)
+  attemptCount    Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  uploadAttempt DocumentUploadAttempt       @relation(fields: [uploadAttemptId], references: [id], onDelete: Cascade)
+  attempts      DocumentProcessingAttempt[]
+
+  @@unique([uploadAttemptId])
+  @@index([status, createdAt])
+}
+
+model DocumentProcessingAttempt {
+  id            String        @id @default(uuid()) @db.Uuid
+  jobId         String        @db.Uuid
+  attemptNumber Int
+  status        AttemptStatus @default(RUNNING)
+  safeError     String?
+  startedAt     DateTime      @default(now())
+  completedAt   DateTime?
+
+  job DocumentProcessingJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, attemptNumber])
+}
+
+// =====================================================================
+// 6. PASSAGES AND INDEXING
+// =====================================================================
+
+model DocumentPassage {
+  id                String  @id @default(uuid()) @db.Uuid
+  documentVersionId String  @db.Uuid
+  ordinal           Int
+  text              String
+  tokenCount        Int
+  startOffset       Int
+  endOffset         Int
+  pageNumber        Int?
+  sectionTitle      String?
+
+  version       DocumentVersion      @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+  entries       InvertedIndexEntry[]
+  answerSources AnswerSource[]
+
+  @@unique([documentVersionId, ordinal])
+}
+
+model DocumentIndexGeneration {
+  id                String           @id @default(uuid()) @db.Uuid
+  documentVersionId String           @db.Uuid
+  status            GenerationStatus @default(BUILDING)
+  passageCount      Int              @default(0)
+  createdAt         DateTime         @default(now())
+  activatedAt       DateTime?
+  retiredAt         DateTime?
+
+  version           DocumentVersion      @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+  entries           InvertedIndexEntry[]
+  indexingJobs      IndexingJob[]
+  activeForDocument Document?            @relation("ActiveGeneration")
+
+  @@index([documentVersionId, status])
+}
+
+model IndexingJob {
+  id                String    @id @default(uuid()) @db.Uuid
+  documentVersionId String    @db.Uuid
+  generationId      String?   @db.Uuid
+  status            JobStatus @default(PENDING)
+  attemptCount      Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  documentVersion DocumentVersion          @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+  generation      DocumentIndexGeneration? @relation(fields: [generationId], references: [id], onDelete: SetNull)
+  attempts        IndexingAttempt[]
+
+  @@index([documentVersionId])
+  @@index([status, createdAt])
+}
+
+model IndexingAttempt {
+  id            String        @id @default(uuid()) @db.Uuid
+  jobId         String        @db.Uuid
+  attemptNumber Int
+  status        AttemptStatus @default(RUNNING)
+  safeError     String?
+  startedAt     DateTime      @default(now())
+  completedAt   DateTime?
+
+  job IndexingJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, attemptNumber])
+}
+
+// The inverted index uses a composite primary key rather than a surrogate ID.
+model InvertedIndexEntry {
+  generationId  String @db.Uuid
+  term          String
+  passageId     String @db.Uuid
+  termFrequency Int
+  positions     Int[]
+
+  generation DocumentIndexGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  passage    DocumentPassage         @relation(fields: [passageId], references: [id], onDelete: Cascade)
+
+  @@id([generationId, term, passageId])
+  @@index([term, generationId])
+  @@index([passageId])
+}
+
+// =====================================================================
+// 7. SEARCH
+// =====================================================================
+
+model SearchHistory {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  workspaceId String?   @db.Uuid
+  query       String
+  matchMode   MatchMode @default(ANY)
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  answers GeneratedAnswer[]
+
+  @@index([userId, createdAt])
+  @@index([workspaceId])
+  @@index([expiresAt])
+}
+
+// =====================================================================
+// 8. GROUNDED RAG ANSWERS AND SOURCE TRACEABILITY
+// =====================================================================
+
+model GeneratedAnswer {
+  id                   String       @id @default(uuid()) @db.Uuid
+  userId               String       @db.Uuid
+  workspaceId          String?      @db.Uuid
+  searchHistoryId      String?      @db.Uuid
+  status               AnswerStatus
+  question             String
+  answerText           String?
+  outputJson           Json?
+  insufficientEvidence Boolean      @default(false)
+  promptVersion        String
+  rankingVersion       String
+  model                String?
+  inputTokens          Int          @default(0)
+  outputTokens         Int          @default(0)
+  retrievalMs          Int?
+  totalMs              Int?
+  createdAt            DateTime     @default(now())
+  expiresAt            DateTime
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace     Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  searchHistory SearchHistory? @relation(fields: [searchHistoryId], references: [id], onDelete: SetNull)
+
+  sources AnswerSource[]
+
+  @@index([userId, createdAt])
+  @@index([workspaceId])
+  @@index([expiresAt])
+}
+
+model AnswerSource {
+  id                String  @id @default(uuid()) @db.Uuid
+  answerId          String  @db.Uuid
+  passageId         String  @db.Uuid
+  documentVersionId String  @db.Uuid
+  label             String
+  rank              Int
+  retrievalScore    Float
+  citedInAnswer     Boolean @default(false)
+
+  answer  GeneratedAnswer @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  passage DocumentPassage @relation(fields: [passageId], references: [id], onDelete: Restrict)
+  version DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([answerId, label])
+  @@unique([answerId, passageId])
+  @@index([passageId])
+  @@index([documentVersionId])
 }
