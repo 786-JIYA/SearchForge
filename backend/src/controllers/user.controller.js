@@ -271,3 +271,123 @@ export const verifyEmail = async (req, res) => {
         });
     }
 };
+
+
+export const loginUser = async (req, res) => {
+    try {
+        const { email, password } = req.body;
+
+        // 1. Validate input
+        if (
+            typeof email !== "string" ||
+            typeof password !== "string" ||
+            !email.trim() ||
+            !password
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Email and password are required"
+            });
+        }
+
+        // 2. Normalize email
+        const normalizedEmail = email.trim().toLowerCase();
+
+        // 3. Find user
+        const user = await prisma.user.findUnique({
+            where: {
+                email: normalizedEmail
+            }
+        });
+
+        if (!user) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid email or password"
+            });
+        }
+
+        // 4. Check email verification
+        if (!user.emailVerifiedAt) {
+            return res.status(403).json({
+                success: false,
+                message: "Please verify your email before logging in"
+            });
+        }
+
+        // 5. Check account status
+        if (user.accountStatus !== "ACTIVE") {
+            return res.status(403).json({
+                success: false,
+                message: "Your account is not active"
+            });
+        }
+
+        // 6. Verify password
+        const isPasswordValid = await bcrypt.compare(
+            password,
+            user.passwordHash
+        );
+
+        if (!isPasswordValid) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid email or password"
+            });
+        }
+
+        // 7. Generate secure session token
+        const sessionToken = randomBytes(32).toString("hex");
+
+        const tokenHash = createHash("sha256")
+            .update(sessionToken)
+            .digest("hex");
+
+        const expiresAt = new Date(
+            Date.now() + 7 * 24 * 60 * 60 * 1000
+        );
+
+        // 8. Create database session
+        const session = await prisma.session.create({
+            data: {
+                userId: user.id,
+                tokenHash,
+                familyId: randomBytes(16).toString("hex"),
+                expiresAt
+            },
+            select: {
+                id: true,
+                expiresAt: true
+            }
+        });
+
+        // 9. Return login response
+        return res.status(200).json({
+            success: true,
+            message: "Login successful",
+            data: {
+                user: {
+                    id: user.id,
+                    name: user.name,
+                    email: user.email,
+                    platformRole: user.platformRole
+                },
+                session: {
+                    id: session.id,
+                    token: sessionToken,
+                    expiresAt: session.expiresAt
+                }
+            }
+        });
+
+    } catch (error) {
+        console.error("User login failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Login failed"
+        });
+    }
+};
+
+
