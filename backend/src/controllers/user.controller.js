@@ -390,4 +390,245 @@ export const loginUser = async (req, res) => {
     }
 };
 
+export const logoutUser = async (req, res) => {
+    try {
+        await prisma.session.update({
+            where: {
+                id: req.session.id
+            },
+            data: {
+                revokedAt: new Date()
+            }
+        });
 
+        return res.status(200).json({
+            success: true,
+            message: "Logout successful"
+        });
+
+    } catch (error) {
+        console.error("User logout failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Logout failed"
+        });
+    }
+};
+
+
+export const logoutAllUsers = async (req, res) => {
+    try {
+        const result = await prisma.session.updateMany({
+            where: {
+                userId: req.user.id,
+                revokedAt: null
+            },
+            data: {
+                revokedAt: new Date()
+            }
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Logged out from all devices successfully",
+            data: {
+                revokedSessions: result.count
+            }
+        });
+
+    } catch (error) {
+        console.error("Logout all failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to log out from all devices"
+        });
+    }
+};
+
+
+export const forgotPassword = async (req, res) => {
+    try {
+        const { email } = req.body;
+
+        if (typeof email !== "string" || !email.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "Email is required"
+            });
+        }
+
+        const normalizedEmail = email.trim().toLowerCase();
+
+        const user = await prisma.user.findUnique({
+            where: { email: normalizedEmail }
+        });
+
+        // Use the same response whether the account exists or not.
+        if (!user) {
+            return res.status(200).json({
+                success: true,
+                message: "If the account exists, a password reset link will be sent"
+            });
+        }
+
+        const rawToken = randomBytes(32).toString("hex");
+
+        const tokenHash = createHash("sha256")
+            .update(rawToken)
+            .digest("hex");
+
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+        await prisma.$transaction([
+            prisma.passwordResetToken.updateMany({
+                where: {
+                    userId: user.id,
+                    usedAt: null,
+                    revokedAt: null
+                },
+                data: {
+                    revokedAt: new Date()
+                }
+            }),
+
+            prisma.passwordResetToken.create({
+                data: {
+                    userId: user.id,
+                    tokenHash,
+                    expiresAt
+                }
+            })
+        ]);
+
+        // Development only: never expose raw tokens in production.
+        if (process.env.NODE_ENV !== "production") {
+            console.log("Password reset token:", rawToken);
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "If the account exists, a password reset link will be sent"
+        });
+
+    } catch (error) {
+        console.error("Forgot password failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to process password reset request"
+        });
+    }
+};
+
+
+export const resetPassword = async (req, res) => {
+    try {
+        const { token, newPassword } = req.body;
+
+        // 1. Validate input
+        if (
+            typeof token !== "string" ||
+            !token.trim() ||
+            typeof newPassword !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Token and new password are required"
+            });
+        }
+
+        if (
+            newPassword.length < 8 ||
+            Buffer.byteLength(newPassword, "utf8") > 72
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Password must be at least 8 characters and at most 72 bytes"
+            });
+        }
+
+        // 2. Hash the received token
+        const tokenHash = createHash("sha256")
+            .update(token)
+            .digest("hex");
+
+        const now = new Date();
+
+        // 3. Find the reset token
+        const resetToken = await prisma.passwordResetToken.findUnique({
+            where: { tokenHash }
+        });
+
+        // 4. Validate token
+        if (
+            !resetToken ||
+            resetToken.usedAt ||
+            resetToken.revokedAt ||
+            resetToken.expiresAt <= now
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid or expired password reset token"
+            });
+        }
+
+        // 5. Hash the new password
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+
+        // 6. Update password, consume token and revoke sessions
+        await prisma.$transaction(async (tx) => {
+            const result = await tx.passwordResetToken.updateMany({
+                where: {
+                    id: resetToken.id,
+                    usedAt: null,
+                    revokedAt: null,
+                    expiresAt: { gt: now }
+                },
+                data: {
+                    usedAt: now
+                }
+            });
+
+            if (result.count !== 1) {
+                throw new Error("RESET_TOKEN_INVALID");
+            }
+
+            await tx.user.update({
+                where: { id: resetToken.userId },
+                data: { passwordHash }
+            });
+
+            await tx.session.updateMany({
+                where: {
+                    userId: resetToken.userId,
+                    revokedAt: null
+                },
+                data: {
+                    revokedAt: now
+                }
+            });
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Password reset successfully. Please log in again."
+        });
+
+    } catch (error) {
+        if (error.message === "RESET_TOKEN_INVALID") {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid or expired password reset token"
+            });
+        }
+
+        console.error("Password reset failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Password reset failed"
+        });
+    }
+};
