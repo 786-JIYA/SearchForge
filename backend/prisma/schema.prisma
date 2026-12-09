@@ -28,7 +28,16 @@ enum WorkspaceStatus {
 
 enum WorkspaceRole {
   OWNER
+  ADMIN
   MEMBER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  REVOKED
 }
 
 enum MemberStatus {
@@ -130,9 +139,10 @@ model User {
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
 
-  workspacesCreated  Workspace[]       @relation("WorkspaceCreatedBy")
-  memberships        WorkspaceMember[] @relation("MemberUser")
-  membershipsRemoved WorkspaceMember[] @relation("MemberRemovedBy")
+  workspacesCreated        Workspace[]           @relation("WorkspaceCreatedBy")
+  memberships              WorkspaceMember[]     @relation("MemberUser")
+  membershipsRemoved       WorkspaceMember[]     @relation("MemberRemovedBy")
+  sentWorkspaceInvitations WorkspaceInvitation[] @relation("WorkspaceInvitationInviter")
 
   documentsCreated Document[]              @relation("DocumentCreatedBy")
   versionsUploaded DocumentVersion[]       @relation("VersionUploadedBy")
@@ -218,6 +228,7 @@ model Workspace {
   uploadAttempts DocumentUploadAttempt[]
   searchHistory  SearchHistory[]
   answers        GeneratedAnswer[]
+  invitations    WorkspaceInvitation[]
 
   @@index([status, deletedAt])
 }
@@ -240,6 +251,32 @@ model WorkspaceMember {
   @@index([workspaceId, status])
   @@index([userId, status])
   @@index([removedById])
+}
+
+model WorkspaceInvitation {
+  id          String           @id @default(uuid()) @db.Uuid
+  workspaceId String           @db.Uuid
+  email       String
+  role        WorkspaceRole    @default(MEMBER)
+  status      InvitationStatus @default(PENDING)
+
+  invitedById String @db.Uuid
+
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  rejectedAt DateTime?
+  revokedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User      @relation("WorkspaceInvitationInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, status])
+  @@index([email, status])
+  @@index([expiresAt])
 }
 
 // =====================================================================
