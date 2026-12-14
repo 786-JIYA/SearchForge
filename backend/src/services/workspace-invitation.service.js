@@ -206,3 +206,145 @@ export const createWorkspaceInvitationService = async ({
         };
     });
 };
+
+export const acceptWorkspaceInvitationService = async ({
+    token,
+    userId,
+    userEmail
+}) => {
+    const normalizedEmail = userEmail.trim().toLowerCase();
+
+    // Hash the submitted token to match the database value.
+    const tokenHash = createHash("sha256")
+        .update(token)
+        .digest("hex");
+
+    const now = new Date();
+
+    const result = await prisma.$transaction(async (tx) => {
+
+        // 1. Find invitation using its hashed token.
+        const invitation = await tx.workspaceInvitation.findUnique({
+            where: { tokenHash }
+        });
+
+        if (!invitation) {
+            throw createServiceError("Invalid invitation token", 404);
+        }
+
+        // 2. Only pending invitations can be accepted.
+        if (invitation.status !== "PENDING") {
+            throw createServiceError(
+                "This invitation is no longer pending",
+                409
+            );
+        }
+
+        // 3. Check invitation expiry.
+        if (invitation.expiresAt <= now) {
+            await tx.workspaceInvitation.update({
+                where: { id: invitation.id },
+                data: { status: "EXPIRED" }
+            });
+
+            return { expired: true };
+        }
+
+        // 4. Ensure the logged-in user owns the invited email.
+        if (invitation.email.toLowerCase() !== normalizedEmail) {
+            throw createServiceError(
+                "This invitation belongs to a different email address",
+                403
+            );
+        }
+
+        // 5. Ensure the workspace is still active.
+        const workspace = await tx.workspace.findFirst({
+            where: {
+                id: invitation.workspaceId,
+                status: "ACTIVE",
+                deletedAt: null
+            },
+            select: { id: true }
+        });
+
+        if (!workspace) {
+            throw createServiceError(
+                "Workspace not found or inactive",
+                404
+            );
+        }
+
+        // 6. Check whether the user already has a membership.
+        const existingMembership = await tx.workspaceMember.findFirst({
+            where: {
+                workspaceId: invitation.workspaceId,
+                userId
+            }
+        });
+
+        if (existingMembership?.status === "ACTIVE") {
+            throw createServiceError(
+                "You are already a member of this workspace",
+                409
+            );
+        }
+
+        // 7. Claim the invitation only if it is still pending.
+        const claimedInvitation = await tx.workspaceInvitation.updateMany({
+            where: {
+                id: invitation.id,
+                status: "PENDING",
+                expiresAt: { gt: now }
+            },
+            data: {
+                status: "ACCEPTED",
+                acceptedAt: now
+            }
+        });
+
+        if (claimedInvitation.count !== 1) {
+            throw createServiceError(
+                "This invitation has already been used or expired",
+                409
+            );
+        }
+
+        // 8. Reactivate old membership or create a new one.
+        const membership = existingMembership
+            ? await tx.workspaceMember.update({
+                where: { id: existingMembership.id },
+                data: {
+                    role: invitation.role,
+                    status: "ACTIVE",
+                    joinedAt: now,
+                    leftAt: null,
+                    removedAt: null,
+                    removedById: null
+                }
+            })
+            : await tx.workspaceMember.create({
+                data: {
+                    workspaceId: invitation.workspaceId,
+                    userId,
+                    role: invitation.role,
+                    status: "ACTIVE"
+                }
+            });
+
+        return {
+            expired: false,
+            membership
+        };
+    });
+
+    // Throw after the transaction so the EXPIRED update is committed.
+    if (result.expired) {
+        throw createServiceError(
+            "This invitation has expired",
+            410
+        );
+    }
+
+    return result.membership;
+};

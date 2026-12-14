@@ -1,5 +1,6 @@
 import {
-    createWorkspaceInvitationService
+    createWorkspaceInvitationService,
+    acceptWorkspaceInvitationService
 } from "../services/workspace-invitation.service.js";
 
 
@@ -69,135 +70,39 @@ export const createWorkspaceInvitation = async (req, res) => {
 };
 
 
+export const acceptWorkspaceInvitation = async (req, res) => {
+    try {
+        const { token } = req.body ?? {};
 
-export const acceptWorkspaceInvitationService = async ({
-    token,
-    userId,
-    userEmail
-}) => {
-    const normalizedEmail = userEmail.trim().toLowerCase();
-
-    const tokenHash = createHash("sha256")
-        .update(token)
-        .digest("hex");
-
-    const now = new Date();
-
-    const result = await prisma.$transaction(async (tx) => {
-        // 1. Find the invitation using the hashed token.
-        const invitation = await tx.workspaceInvitation.findUnique({
-            where: { tokenHash }
-        });
-
-        if (!invitation) {
-            throw createServiceError("Invalid invitation token", 404);
-        }
-
-        if (invitation.status !== "PENDING") {
-            throw createServiceError(
-                "This invitation is no longer pending",
-                409
-            );
-        }
-
-        // 2. Handle expired invitations.
-        if (invitation.expiresAt <= now) {
-            await tx.workspaceInvitation.update({
-                where: { id: invitation.id },
-                data: { status: "EXPIRED" }
+        if (typeof token !== "string" || !token.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid invitation token is required"
             });
-
-            return { expired: true };
         }
 
-        // 3. Verify the invited email.
-        if (invitation.email.toLowerCase() !== normalizedEmail) {
-            throw createServiceError(
-                "This invitation belongs to a different email address",
-                403
-            );
-        }
-
-        // 4. Verify that the workspace is still active.
-        const workspace = await tx.workspace.findFirst({
-            where: {
-                id: invitation.workspaceId,
-                status: "ACTIVE",
-                deletedAt: null
-            },
-            select: { id: true }
+        const membership = await acceptWorkspaceInvitationService({
+            token: token.trim(),
+            userId: req.user.id,
+            userEmail: req.user.email
         });
 
-        if (!workspace) {
-            throw createServiceError("Workspace not found or inactive", 404);
-        }
-
-        // 5. Prevent duplicate active membership.
-        const existingMembership = await tx.workspaceMember.findFirst({
-            where: {
-                workspaceId: invitation.workspaceId,
-                userId
-            }
+        return res.status(200).json({
+            success: true,
+            message: "Workspace invitation accepted successfully",
+            data: membership
         });
 
-        if (existingMembership?.status === "ACTIVE") {
-            throw createServiceError(
-                "You are already a member of this workspace",
-                409
-            );
-        }
+    } catch (error) {
+        console.error("Accept workspace invitation failed:", error);
 
-        // 6. Claim the invitation before creating membership.
-        const claimedInvitation = await tx.workspaceInvitation.updateMany({
-            where: {
-                id: invitation.id,
-                status: "PENDING",
-                expiresAt: { gt: now }
-            },
-            data: {
-                status: "ACCEPTED",
-                acceptedAt: now
-            }
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode === 500
+                ? "Failed to accept workspace invitation"
+                : error.message
         });
-
-        if (claimedInvitation.count !== 1) {
-            throw createServiceError(
-                "This invitation has already been used or expired",
-                409
-            );
-        }
-
-        // 7. Create or reactivate workspace membership.
-        const membership = existingMembership
-            ? await tx.workspaceMember.update({
-                where: { id: existingMembership.id },
-                data: {
-                    role: invitation.role,
-                    status: "ACTIVE",
-                    joinedAt: now,
-                    leftAt: null,
-                    removedAt: null,
-                    removedById: null
-                }
-            })
-            : await tx.workspaceMember.create({
-                data: {
-                    workspaceId: invitation.workspaceId,
-                    userId,
-                    role: invitation.role,
-                    status: "ACTIVE"
-                }
-            });
-
-        return {
-            expired: false,
-            membership
-        };
-    });
-
-    if (result.expired) {
-        throw createServiceError("This invitation has expired", 410);
     }
-
-    return result.membership;
 };
