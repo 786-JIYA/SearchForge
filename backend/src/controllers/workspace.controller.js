@@ -2,7 +2,8 @@
 import {
     createWorkspaceService,
     getMyWorkspacesService,
-    getWorkspaceByIdService
+    getWorkspaceByIdService,
+    getWorkspaceMembersService
 } from "../services/workspace.service.js";
 
 // 1. Create Workspace
@@ -113,6 +114,50 @@ export const getWorkspaceById = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to retrieve workspace"
+        });
+    }
+};
+
+// 4. Get Workspace Members
+export const getWorkspaceMembers = async (req, res) => {
+    try {
+        const { workspaceId } = req.params;
+
+        // Step 1: Validate workspace ID.
+        if (!workspaceId) {
+            return res.status(400).json({
+                success: false,
+                message: "Workspace ID is required"
+            });
+        }
+
+        // Step 2: Call service.
+        const members = await getWorkspaceMembersService({
+            workspaceId,
+            userId: req.user.id
+        });
+
+        // Step 3: Handle inaccessible workspace.
+        if (!members) {
+            return res.status(404).json({
+                success: false,
+                message: "Workspace not found"
+            });
+        }
+
+        // Step 4: Send successful response.
+        return res.status(200).json({
+            success: true,
+            count: members.length,
+            data: members
+        });
+
+    } catch (error) {
+        console.error("Get workspace members failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve workspace members"
         });
     }
 };

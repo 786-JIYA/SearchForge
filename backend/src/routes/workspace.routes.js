@@ -1,5 +1,12 @@
 import { Router } from "express";
-import { createWorkspace, getMyWorkspaces, getWorkspaceById } from "../controllers/workspace.controller.js";
+
+import {
+    createWorkspace,
+    getMyWorkspaces,
+    getWorkspaceById,
+    getWorkspaceMembers
+} from "../controllers/workspace.controller.js";
+
 import { authenticateUser } from "../middleware/auth.middleware.js";
 import {
     createWorkspaceInvitation,
@@ -27,6 +34,12 @@ router.post(
     "/workspaces/invitations/accept",
     authenticateUser,
     acceptWorkspaceInvitation
+);
+
+router.get(
+    "/workspaces/:workspaceId/members",
+    authenticateUser,
+    getWorkspaceMembers
 );
 
 export default router;
