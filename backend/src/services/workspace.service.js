@@ -129,3 +129,68 @@ export const getWorkspaceByIdService = async ({
         joinedAt: membership.joinedAt
     };
 };
+// 4. Get active members of a workspace
+export const getWorkspaceMembersService = async ({
+    workspaceId,
+    userId
+}) => {
+
+    // Step 1: Check whether the requester
+    // is an active member of an active workspace.
+    const requesterMembership = await prisma.workspaceMember.findFirst({
+        where: {
+            workspaceId,
+            userId,
+            status: "ACTIVE",
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            id: true
+        }
+    });
+
+    // Step 2: If requester is not authorized,
+    // do not reveal workspace information.
+    if (!requesterMembership) {
+        return null;
+    }
+
+    // Step 3: Fetch all active members.
+    const members = await prisma.workspaceMember.findMany({
+        where: {
+            workspaceId,
+            status: "ACTIVE",
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            id: true,
+            userId: true,
+            role: true,
+            status: true,
+            joinedAt: true,
+
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true
+                }
+            }
+        },
+        orderBy: {
+            joinedAt: "asc"
+        }
+    });
+
+    return members;
+};
