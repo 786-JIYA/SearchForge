@@ -1,6 +1,14 @@
 
 import { prisma } from "../config/prisma.js";
 
+const createServiceError = (message, statusCode) => {
+    const error = new Error(message);
+
+    error.statusCode = statusCode;
+
+    return error;
+};
+
 // 1. Create workspace and assign creator as OWNER
 export const createWorkspaceService = async ({
     userId,
@@ -193,4 +201,126 @@ export const getWorkspaceMembersService = async ({
     });
 
     return members;
+};
+
+export const updateMemberRoleService = async ({
+    workspaceId,
+    memberId,
+    userId,
+    role
+}) => {
+
+    // 1. Check requester's active membership
+    const requesterMembership = await prisma.workspaceMember.findFirst({
+        where: {
+            workspaceId,
+            userId,
+            status: "ACTIVE",
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            id: true,
+            role: true
+        }
+    });
+
+    if (!requesterMembership) {
+        throw createServiceError(
+            "Workspace membership not found",
+            404
+        );
+    }
+
+    // 2. Check requester's permission
+    if (!["OWNER", "ADMIN"].includes(requesterMembership.role)) {
+        throw createServiceError(
+            "You are not authorized to update member roles",
+            403
+        );
+    }
+
+    // 3. Find the target member
+    const targetMember = await prisma.workspaceMember.findFirst({
+        where: {
+            id: memberId,
+            workspaceId,
+            status: "ACTIVE",
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            id: true,
+            userId: true,
+            role: true
+        }
+    });
+
+    if (!targetMember) {
+        throw createServiceError(
+            "Workspace member not found",
+            404
+        );
+    }
+
+    // 4. Prevent changing the OWNER
+    if (targetMember.role === "OWNER") {
+        throw createServiceError(
+            "Workspace OWNER role cannot be changed",
+            403
+        );
+    }
+
+    // 5. ADMIN can modify MEMBER only
+    if (
+        requesterMembership.role === "ADMIN" &&
+        targetMember.role !== "MEMBER"
+    ) {
+        throw createServiceError(
+            "ADMIN can only update MEMBER roles",
+            403
+        );
+    }
+
+    // 6. Prevent unnecessary updates
+    if (targetMember.role === role) {
+        throw createServiceError(
+            "Member already has this role",
+            400
+        );
+    }
+
+    // 7. Update the target member's role
+    const updatedMember = await prisma.workspaceMember.update({
+        where: {
+            id: memberId
+        },
+        data: {
+            role
+        },
+        select: {
+            id: true,
+            userId: true,
+            role: true,
+            status: true,
+            joinedAt: true,
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true
+                }
+            }
+        }
+    });
+
+    return updatedMember;
 };

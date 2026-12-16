@@ -4,7 +4,8 @@ import {
     createWorkspace,
     getMyWorkspaces,
     getWorkspaceById,
-    getWorkspaceMembers
+    getWorkspaceMembers,
+    updateMemberRole
 } from "../controllers/workspace.controller.js";
 
 import { authenticateUser } from "../middleware/auth.middleware.js";
@@ -41,5 +42,11 @@ router.get(
     authenticateUser,
     getWorkspaceMembers
 );
+
+router.patch(
+    "/workspaces/:workspaceId/members/:memberId",
+    authenticateUser,
+    updateMemberRole
+)
 
 export default router;
