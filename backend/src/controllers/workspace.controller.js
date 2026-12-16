@@ -3,7 +3,8 @@ import {
     createWorkspaceService,
     getMyWorkspacesService,
     getWorkspaceByIdService,
-    getWorkspaceMembersService
+    getWorkspaceMembersService,
+    updateMemberRoleService
 } from "../services/workspace.service.js";
 
 // 1. Create Workspace
@@ -161,3 +162,52 @@ export const getWorkspaceMembers = async (req, res) => {
         });
     }
 };
+
+export const updateMemberRole = async (req, res) => {
+    try {
+        const { workspaceId, memberId } = req.params;
+
+        const { role } = req.body;
+
+        const userId = req.user.id;
+
+
+
+        if (!workspaceId || !memberId) {
+            return res.status(400).json({
+                success: false,
+                message: "Workspace ID and Member ID is required"
+            });
+        }
+
+        if (!["ADMIN", "MEMBER"].includes(role)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid role. Only ADMIN and MEMBER are allowed."
+            });
+        }
+
+        const updateMember = await updateMemberRoleService({
+            workspaceId,
+            memberId,
+            userId,
+            role
+        });
+
+        // 4. Send success response
+        return res.status(200).json({
+            success: true,
+            message: "Member role updated successfully",
+            data: updateMember
+        });
+
+
+    } catch (err) {
+        console.error("UPDATE MEMBER ROLE ERROR:", err);
+
+        return res.status(err.statusCode || 500).json({
+            success: false,
+            message: err.message || "Failed to update role"
+        });
+    }
+}
