@@ -1,6 +1,7 @@
 import {
     createWorkspaceInvitationService,
-    acceptWorkspaceInvitationService
+    acceptWorkspaceInvitationService,
+    rejectWorkspaceInvitationService
 } from "../services/workspace-invitation.service.js";
 
 
@@ -102,6 +103,44 @@ export const acceptWorkspaceInvitation = async (req, res) => {
             success: false,
             message: statusCode === 500
                 ? "Failed to accept workspace invitation"
+                : error.message
+        });
+    }
+};
+
+
+export const rejectWorkspaceInvitation = async (req, res) => {
+    try {
+        const { token } = req.body ?? {};
+
+        // Validate invitation token
+        if (typeof token !== "string" || !token.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid invitation token is required"
+            });
+        }
+
+        // Call service to reject invitation
+        await rejectWorkspaceInvitationService({
+            token: token.trim(),
+            userEmail: req.user.email
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Workspace invitation rejected successfully"
+        });
+
+    } catch (error) {
+        console.error("Reject workspace invitation failed:", error);
+
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode === 500
+                ? "Failed to reject workspace invitation"
                 : error.message
         });
     }

@@ -348,3 +348,84 @@ export const acceptWorkspaceInvitationService = async ({
 
     return result.membership;
 };
+
+export const rejectWorkspaceInvitationService = async ({
+    token,
+    userEmail
+}) => {
+
+    const normalizedEmail = userEmail.trim().toLowerCase();
+
+    const hashedToken = createHash("sha256")
+        .update(token)
+        .digest("hex");
+
+    const invitation = await prisma.workspaceInvitation.findUnique({
+        where: {
+            tokenHash: hashedToken
+        }
+    });
+
+    if (!invitation) {
+        throw createServiceError("Invalid invitation token", 404);
+    }
+
+    if (invitation.status !== "PENDING") {
+        throw createServiceError("This invitation has already been processed .", 409);
+    }
+
+    const now = new Date();
+
+    if (invitation.expiresAt <= now) {
+        await prisma.workspaceInvitation.updateMany({
+            where: {
+                id: invitation.id,
+                status: "PENDING",
+                expiresAt: {
+                    lte: now
+                }
+            },
+            data: {
+                status: "EXPIRED"
+            }
+        })
+
+        throw createServiceError(
+            "This invitation has expired",
+            410
+        );
+    }
+
+
+
+    if (invitation.email.trim().toLowerCase() !== normalizedEmail) {
+        throw createServiceError(
+            "This invitation belongs to another email address",
+            403
+        );
+    }
+
+    const result = await prisma.workspaceInvitation.updateMany({
+        where: {
+            id: invitation.id,
+            status: "PENDING",
+            expiresAt: {
+                gt: now
+            }
+        },
+        data: {
+            status: "REJECTED",
+            rejectedAt: now
+        }
+    });
+
+    if (result.count !== 1) {
+        throw createServiceError(
+            "Invitation could not be rejected. It may have already been processed or expired.",
+            409
+        );
+    }
+
+    return { success: true };
+
+}
