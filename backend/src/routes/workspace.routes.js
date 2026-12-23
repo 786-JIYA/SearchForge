@@ -11,7 +11,8 @@ import {
 import { authenticateUser } from "../middleware/auth.middleware.js";
 import {
     createWorkspaceInvitation,
-    acceptWorkspaceInvitation
+    acceptWorkspaceInvitation,
+    rejectWorkspaceInvitation
 } from "../controllers/workspace-invitation.controller.js";
 
 const router = Router();
@@ -48,5 +49,11 @@ router.patch(
     authenticateUser,
     updateMemberRole
 )
+
+router.post(
+    "/workspaces/invitations/reject",
+    authenticateUser,
+    rejectWorkspaceInvitation
+);
 
 export default router;
