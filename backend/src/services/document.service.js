@@ -1,0 +1,227 @@
+
+import { prisma } from "../config/prisma.js";
+import { validateDocumentFile } from "../validators/document.validator.js";
+import { randomUUID } from "node:crypto";
+import { uploadFileService } from "./storage.service.js";
+
+const createServiceError = (message, statusCode) => {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+
+    return error;
+};
+
+// 1. Verify that the user can upload documents to the workspace.
+export const authorizeDocumentUploadService = async ({
+    workspaceId,
+    userId
+}) => {
+    const membership = await prisma.workspaceMember.findFirst({
+        where: {
+            workspaceId,
+            userId,
+            status: "ACTIVE",
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            id: true,
+            role: true,
+            workspaceId: true,
+            userId: true
+        }
+    });
+
+    if (!membership) {
+        throw createServiceError(
+            "Workspace not found or you are not an active member",
+            404
+        );
+    }
+
+    return membership;
+};
+
+// 2. Validate the uploaded document.
+export const validateDocumentUploadService = async (file) => {
+    return validateDocumentFile(file);
+};
+
+// 3. Generate a unique storage path for the document.
+const generateDocumentStoragePath = ({
+    workspaceId,
+    documentId,
+    extension
+}) => {
+    const fileName = `${randomUUID()}${extension}`;
+
+    return `workspaces/${workspaceId}/documents/${documentId}/${fileName}`;
+};
+
+// 4. Upload the validated document to Supabase.
+export const uploadDocumentFileService = async ({
+    workspaceId,
+    documentId,
+    file,
+    validation
+}) => {
+    const filePath = generateDocumentStoragePath({
+        workspaceId,
+        documentId,
+        extension: validation.extension
+    });
+
+    const uploadedFile = await uploadFileService({
+        filePath,
+        file: file.buffer,
+        contentType: validation.contentType
+    });
+
+    return {
+        filePath: uploadedFile.path,
+        fullPath: uploadedFile.fullPath
+    };
+};
+
+// 5. Create an upload attempt after file validation.
+export const createDocumentUploadAttemptService = async ({
+    workspaceId,
+    userId,
+    file,
+    validation
+}) => {
+    return prisma.documentUploadAttempt.create({
+        data: {
+            workspaceId,
+            uploadedById: userId,
+            originalFileName: file.originalname,
+            format: validation.format,
+            fileSize: validation.fileSize,
+            sha256: validation.sha256,
+            status: "RECEIVED"
+        }
+    });
+};
+
+// 6. Save the document, first version and workspace link atomically.
+export const saveUploadedDocumentService = async ({
+    documentId,
+    workspaceId,
+    userId,
+    attemptId,
+    title,
+    filePath,
+    validation
+}) => {
+    return prisma.$transaction(async (tx) => {
+        const document = await tx.document.create({
+            data: {
+                id: documentId,
+                title,
+                createdById: userId
+            }
+        });
+
+        const version = await tx.documentVersion.create({
+            data: {
+                documentId: document.id,
+                versionNumber: 1,
+                fileKey: filePath,
+                sha256: validation.sha256,
+                format: validation.format,
+                fileSize: validation.fileSize,
+                uploadedById: userId,
+                indexingStatus: "PENDING"
+            }
+        });
+
+        const workspaceDocument = await tx.workspaceDocument.create({
+            data: {
+                workspaceId,
+                documentId: document.id
+            }
+        });
+
+        await tx.documentUploadAttempt.update({
+            where: {
+                id: attemptId
+            },
+            data: {
+                documentId: document.id,
+                acceptedVersionId: version.id,
+                originalFileKey: filePath,
+                status: "ACCEPTED"
+            }
+        });
+
+        return {
+            document,
+            version,
+            workspaceDocument
+        };
+    });
+};
+
+// 7. Coordinate the complete document upload.
+export const uploadDocumentService = async ({
+    workspaceId,
+    userId,
+    file,
+    title
+}) => {
+    // Step 1: Authorize the user.
+    await authorizeDocumentUploadService({
+        workspaceId,
+        userId
+    });
+
+    // Step 2: Validate the file.
+    const validation = await validateDocumentUploadService(file);
+
+    // Step 3: Record the upload attempt.
+    const attempt = await createDocumentUploadAttemptService({
+        workspaceId,
+        userId,
+        file,
+        validation
+    });
+
+    // Step 4: Generate the document ID.
+    const documentId = randomUUID();
+
+    // Step 5: Upload the file to Supabase.
+    const { filePath } = await uploadDocumentFileService({
+        workspaceId,
+        documentId,
+        file,
+        validation
+    });
+
+    try {
+        // Step 6: Save document metadata in PostgreSQL.
+        return await saveUploadedDocumentService({
+            documentId,
+            workspaceId,
+            userId,
+            attemptId: attempt.id,
+            title,
+            filePath,
+            validation
+        });
+    } catch (error) {
+        // Preserve the file because the database commit outcome
+        // may be uncertain. Reconciliation can be handled separately.
+        console.error("Document persistence failed:", {
+            attemptId: attempt.id,
+            documentId,
+            filePath,
+            error
+        });
+
+        throw error;
+    }
+};
