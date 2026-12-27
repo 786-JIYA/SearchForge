@@ -2,6 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const fixturesPath = path.resolve(__dirname, "../fixtures");
+
 import { validateDocumentFile } from "../../src/validators/document.validator.js";
 
 describe("Document Validator", () => {
@@ -100,5 +107,50 @@ describe("Document Validator", () => {
 
         assert.equal(result.sha256, expectedHash);
         assert.equal(result.sha256.length, 64);
+    });
+    it("should accept a valid PDF file", async () => {
+        const buffer = await fs.readFile(
+            path.join(fixturesPath, "valid.pdf")
+        );
+
+        const result = await validateDocumentFile({
+            originalname: "report.pdf",
+            buffer,
+            size: buffer.length,
+        });
+
+        assert.equal(result.extension, ".pdf");
+        assert.equal(result.format, "PDF");
+        assert.equal(result.contentType, "application/pdf");
+    });
+    it("should accept a valid DOCX file", async () => {
+        const buffer = await fs.readFile(
+            path.join(fixturesPath, "valid.docx")
+        );
+
+        const result = await validateDocumentFile({
+            originalname: "report.docx",
+            buffer,
+            size: buffer.length,
+        });
+
+        assert.equal(result.extension, ".docx");
+        assert.equal(result.format, "DOCX");
+        assert.equal(
+            result.contentType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+    });
+    it("should reject DOCX extension with non-DOCX content", async () => {
+        const buffer = Buffer.from("This is not a DOCX document");
+
+        await assert.rejects(
+            validateDocumentFile({
+                originalname: "fake.docx",
+                buffer,
+                size: buffer.length,
+            }),
+            { statusCode: 422 }
+        );
     });
 });
