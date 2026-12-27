@@ -15,6 +15,9 @@ import {
     rejectWorkspaceInvitation
 } from "../controllers/workspace-invitation.controller.js";
 
+import { uploadDocument } from "../controllers/document.controller.js";
+import { uploadDocumentMiddleware } from "../middleware/upload.middleware.js";
+
 const router = Router();
 
 router.post("/workspaces", authenticateUser, createWorkspace);
@@ -54,6 +57,13 @@ router.post(
     "/workspaces/invitations/reject",
     authenticateUser,
     rejectWorkspaceInvitation
+);
+
+router.post(
+    "/workspaces/:workspaceId/documents",
+    authenticateUser,
+    uploadDocumentMiddleware,
+    uploadDocument
 );
 
 export default router;
