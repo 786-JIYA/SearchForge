@@ -11,7 +11,8 @@ import {
 import {
     uploadDocument,
     getWorkspaceDocuments,
-    downloadWorkspaceDocument
+    downloadWorkspaceDocument,
+    deleteWorkspaceDocument
 } from "../controllers/document.controller.js";
 
 import { authenticateUser } from "../middleware/auth.middleware.js";
@@ -89,6 +90,12 @@ router.get(
     "/workspaces/:workspaceId/documents/:documentId/versions/:versionId/download",
     authenticateUser,
     downloadWorkspaceDocument
+);
+
+router.delete(
+    "/workspaces/:workspaceId/documents/:documentId",
+    authenticateUser,
+    deleteWorkspaceDocument
 );
 
 export default router;
