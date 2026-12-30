@@ -1,5 +1,8 @@
 
-import { uploadDocumentService } from "../services/document.service.js";
+import {
+    uploadDocumentService,
+    getWorkspaceDocumentsService
+} from "../services/document.service.js";
 
 export const uploadDocument = async (req, res) => {
     try {
@@ -57,6 +60,47 @@ export const uploadDocument = async (req, res) => {
             message: statusCode < 500
                 ? error.message
                 : "Failed to upload document"
+        });
+    }
+};
+
+export const getWorkspaceDocuments = async (req, res) => {
+    try {
+        const { workspaceId } = req.params;
+
+        const documents = await getWorkspaceDocumentsService({
+            workspaceId,
+            userId: req.user.id
+        });
+
+        const serializedDocuments = documents.map((item) => ({
+            ...item,
+            document: {
+                ...item.document,
+                versions: item.document.versions.map((version) => ({
+                    ...version,
+                    fileSize: version.fileSize.toString()
+                }))
+            }
+        }));
+
+        return res.status(200).json({
+            success: true,
+            message: "Documents fetched successfully.",
+            data: {
+                documents: serializedDocuments
+            }
+        });
+    } catch (error) {
+        console.error("Fetch workspace documents failed:", error);
+
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode < 500
+                ? error.message
+                : "Failed to fetch workspace documents."
         });
     }
 };

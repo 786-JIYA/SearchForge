@@ -225,3 +225,66 @@ export const uploadDocumentService = async ({
         throw error;
     }
 };
+
+
+export const getWorkspaceDocumentsService = async ({
+    workspaceId,
+    userId
+}) => {
+    // Step 1: Verify workspace membership.
+    await authorizeDocumentUploadService({
+        workspaceId,
+        userId
+    });
+
+    // Step 2: Retrieve active documents belonging to this workspace.
+    const documents = await prisma.workspaceDocument.findMany({
+        where: {
+            workspaceId,
+            deletedAt: null,
+            document: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+
+        select: {
+            id: true,
+            createdAt: true,
+
+            document: {
+                select: {
+                    id: true,
+                    title: true,
+                    description: true,
+                    status: true,
+                    createdAt: true,
+                    updatedAt: true,
+
+                    versions: {
+                        orderBy: {
+                            versionNumber: "desc"
+                        },
+                        take: 1,
+                        select: {
+                            id: true,
+                            versionNumber: true,
+                            format: true,
+                            fileSize: true,
+                            indexingStatus: true,
+                            createdAt: true
+                        }
+                    }
+                }
+            }
+        },
+
+        orderBy: {
+            createdAt: "desc"
+        }
+    });
+
+    return documents;
+};
