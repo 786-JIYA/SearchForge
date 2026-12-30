@@ -8,6 +8,12 @@ import {
     updateMemberRole
 } from "../controllers/workspace.controller.js";
 
+import {
+    uploadDocument,
+    getWorkspaceDocuments,
+    downloadWorkspaceDocument
+} from "../controllers/document.controller.js";
+
 import { authenticateUser } from "../middleware/auth.middleware.js";
 import {
     createWorkspaceInvitation,
@@ -15,7 +21,6 @@ import {
     rejectWorkspaceInvitation
 } from "../controllers/workspace-invitation.controller.js";
 
-import { uploadDocument, getWorkspaceDocuments } from "../controllers/document.controller.js";
 import { uploadDocumentMiddleware } from "../middleware/upload.middleware.js";
 
 const router = Router();
@@ -70,6 +75,20 @@ router.get(
     "/workspaces/:workspaceId/documents",
     authenticateUser,
     getWorkspaceDocuments
+);
+
+// Download latest document version
+router.get(
+    "/workspaces/:workspaceId/documents/:documentId/download",
+    authenticateUser,
+    downloadWorkspaceDocument
+);
+
+// Download a specific document version
+router.get(
+    "/workspaces/:workspaceId/documents/:documentId/versions/:versionId/download",
+    authenticateUser,
+    downloadWorkspaceDocument
 );
 
 export default router;

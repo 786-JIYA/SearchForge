@@ -1,7 +1,8 @@
 
 import {
     uploadDocumentService,
-    getWorkspaceDocumentsService
+    getWorkspaceDocumentsService,
+    downloadWorkspaceDocumentService
 } from "../services/document.service.js";
 
 export const uploadDocument = async (req, res) => {
@@ -101,6 +102,45 @@ export const getWorkspaceDocuments = async (req, res) => {
             message: statusCode < 500
                 ? error.message
                 : "Failed to fetch workspace documents."
+        });
+    }
+};
+
+
+export const downloadWorkspaceDocument = async (req, res) => {
+    try {
+        const { workspaceId, documentId, versionId } = req.params;
+
+        const result = await downloadWorkspaceDocumentService({
+            workspaceId,
+            documentId,
+            versionId,
+            userId: req.user.id
+        });
+
+        const buffer = Buffer.from(
+            await result.file.arrayBuffer()
+        );
+
+        res.setHeader("Content-Type", result.contentType);
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename*=UTF-8''${encodeURIComponent(result.fileName)}`
+        );
+        res.setHeader("Content-Length", buffer.length);
+
+        return res.status(200).send(buffer);
+
+    } catch (error) {
+        console.error("Download document failed:", error);
+
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode < 500
+                ? error.message
+                : "Failed to download document"
         });
     }
 };

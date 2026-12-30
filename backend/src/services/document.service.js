@@ -2,7 +2,10 @@
 import { prisma } from "../config/prisma.js";
 import { validateDocumentFile } from "../validators/document.validator.js";
 import { randomUUID } from "node:crypto";
-import { uploadFileService } from "./storage.service.js";
+import {
+    uploadFileService,
+    downloadFileService
+} from "./storage.service.js";
 
 const createServiceError = (message, statusCode) => {
     const error = new Error(message);
@@ -288,3 +291,101 @@ export const getWorkspaceDocumentsService = async ({
 
     return documents;
 };
+
+
+const DOCUMENT_CONTENT_TYPES = {
+    PDF: "application/pdf",
+    DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    TXT: "text/plain",
+    MD: "text/markdown"
+};
+
+// Download latest or a specific document version.
+export const downloadWorkspaceDocumentService = async ({
+    workspaceId,
+    documentId,
+    versionId,
+    userId
+}) => {
+    // Step 1: Verify active workspace membership.
+    await authorizeDocumentUploadService({
+        workspaceId,
+        userId
+    });
+
+    // Step 2: Find the active document in this workspace.
+    const workspaceDocument = await prisma.workspaceDocument.findFirst({
+        where: {
+            workspaceId,
+            documentId,
+            deletedAt: null,
+            document: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            document: {
+                select: {
+                    id: true,
+                    title: true,
+                    versions: {
+                        where: versionId ? { id: versionId } : undefined,
+                        orderBy: {
+                            versionNumber: "desc"
+                        },
+                        take: 1,
+                        select: {
+                            id: true,
+                            versionNumber: true,
+                            fileKey: true,
+                            format: true,
+                            fileSize: true
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    if (!workspaceDocument) {
+        throw createServiceError(
+            "Document not found in this workspace",
+            404
+        );
+    }
+
+    // Step 3: Verify that the requested version exists.
+    const [version] = workspaceDocument.document.versions;
+
+    if (!version) {
+        throw createServiceError(
+            "Document version not found",
+            404
+        );
+    }
+
+    // Step 4: Determine the content type.
+    const contentType = DOCUMENT_CONTENT_TYPES[version.format];
+
+    if (!contentType) {
+        throw createServiceError(
+            "Unsupported document format",
+            415
+        );
+    }
+
+    // Step 5: Download using the database-owned storage path.
+    const file = await downloadFileService(version.fileKey);
+
+    // Step 6: Return file and metadata to the controller.
+    return {
+        file,
+        fileName: `${workspaceDocument.document.title}-v${version.versionNumber}.${version.format.toLowerCase()}`,
+        contentType,
+        fileSize: version.fileSize.toString()
+    };
+};
+
