@@ -2,7 +2,8 @@
 import {
     uploadDocumentService,
     getWorkspaceDocumentsService,
-    downloadWorkspaceDocumentService
+    downloadWorkspaceDocumentService,
+    deleteWorkspaceDocumentService
 } from "../services/document.service.js";
 
 export const uploadDocument = async (req, res) => {
@@ -141,6 +142,40 @@ export const downloadWorkspaceDocument = async (req, res) => {
             message: statusCode < 500
                 ? error.message
                 : "Failed to download document"
+        });
+    }
+};
+
+export const deleteWorkspaceDocument = async (req, res) => {
+    try {
+        const { workspaceId, documentId } = req.params;
+
+        if (!workspaceId || !documentId) {
+            return res.status(400).json({
+                success: false,
+                message: "Workspace ID and Document ID are required."
+            });
+        }
+
+        const result = await deleteWorkspaceDocumentService({
+            workspaceId,
+            documentId,
+            userId: req.user.id
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Document removed from workspace successfully.",
+            data: result
+        });
+    } catch (error) {
+        console.error("Delete workspace document error:", error);
+
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.statusCode
+                ? error.message
+                : "Failed to delete document."
         });
     }
 };

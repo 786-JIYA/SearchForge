@@ -389,3 +389,141 @@ export const downloadWorkspaceDocumentService = async ({
     };
 };
 
+export const deleteWorkspaceDocumentService = async ({
+    workspaceId,
+    documentId,
+    userId
+}) => {
+    // Step 1: Verify active workspace membership.
+    await authorizeDocumentUploadService({
+        workspaceId,
+        userId
+    });
+
+    // Step 2: Find the active workspace-document association.
+    return await prisma.$transaction(async (tx) => {
+        const workspaceDocument = await tx.workspaceDocument.findFirst({
+            where: {
+                workspaceId,
+                documentId,
+                deletedAt: null,
+                document: {
+                    is: {
+                        status: "ACTIVE",
+                        deletedAt: null
+                    }
+                }
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if (!workspaceDocument) {
+            throw createServiceError(
+                "Document not found in this workspace.",
+                404
+            );
+        }
+
+        const deletedAt = new Date();
+
+        await tx.workspaceDocument.update({
+            where: {
+                id: workspaceDocument.id
+            },
+            data: {
+                deletedAt,
+                deletedById: userId
+            }
+        });
+
+        const remainingLinks = await tx.workspaceDocument.count({
+            where: {
+                documentId,
+                deletedAt: null,
+                workspace: {
+                    is: {
+                        status: "ACTIVE",
+                        deletedAt: null
+                    }
+                }
+            }
+        });
+
+        if (remainingLinks === 0) {
+            await tx.document.update({
+                where: {
+                    id: documentId
+                },
+                data: {
+                    status: "SOFT_DELETED",
+                    deletedAt
+                }
+            });
+        }
+
+        return {
+            documentId,
+            workspaceId,
+            deleted: true,
+            documentSoftDeleted: remainingLinks === 0
+        };
+    }, {
+        isolationLevel: "Serializable"
+    });
+
+    if (!workspaceDocument) {
+        throw createServiceError(
+            "Document not found in this workspace.",
+            404
+        );
+    }
+
+    // Step 3: Soft-delete the workspace association.
+    const deletedAt = new Date();
+
+    await prisma.workspaceDocument.update({
+        where: {
+            id: workspaceDocument.id
+        },
+        data: {
+            deletedAt,
+            deletedById: userId
+        }
+    });
+
+    // Step 4: Check whether another active workspace still references it.
+    const remainingLinks = await prisma.workspaceDocument.count({
+        where: {
+            documentId,
+            deletedAt: null,
+            workspace: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        }
+    });
+
+    // Step 5: Soft-delete the document only when no active links remain.
+    if (remainingLinks === 0) {
+        await prisma.document.update({
+            where: {
+                id: documentId
+            },
+            data: {
+                status: "SOFT_DELETED",
+                deletedAt
+            }
+        });
+    }
+
+    return {
+        documentId,
+        workspaceId,
+        deleted: true,
+        documentSoftDeleted: remainingLinks === 0
+    };
+};
