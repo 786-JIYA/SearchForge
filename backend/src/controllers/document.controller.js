@@ -3,7 +3,8 @@ import {
     uploadDocumentService,
     getWorkspaceDocumentsService,
     downloadWorkspaceDocumentService,
-    deleteWorkspaceDocumentService
+    deleteWorkspaceDocumentService,
+    updateWorkspaceDocumentService
 } from "../services/document.service.js";
 
 export const uploadDocument = async (req, res) => {
@@ -176,6 +177,77 @@ export const deleteWorkspaceDocument = async (req, res) => {
             message: error.statusCode
                 ? error.message
                 : "Failed to delete document."
+        });
+    }
+};
+
+
+export const updateWorkspaceDocument = async (req, res) => {
+    try {
+        const { workspaceId, documentId } = req.params;
+        const { title, description } = req.body ?? {};
+
+        if (!workspaceId || !documentId) {
+            return res.status(400).json({
+                success: false,
+                message: "Workspace ID and Document ID are required."
+            });
+        }
+
+        if (title === undefined && description === undefined) {
+            return res.status(400).json({
+                success: false,
+                message: "At least one field (title or description) is required."
+            });
+        }
+
+        if (
+            title !== undefined &&
+            (typeof title !== "string" || !title.trim())
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Title must be a non-empty string."
+            });
+        }
+
+        if (
+            description !== undefined &&
+            description !== null &&
+            typeof description !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Description must be a string or null."
+            });
+        }
+
+        const document = await updateWorkspaceDocumentService({
+            workspaceId,
+            documentId,
+            userId: req.user.id,
+            title,
+            description
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Document updated successfully.",
+            data: {
+                document
+            }
+        });
+
+    } catch (error) {
+        console.error("Update workspace document failed:", error);
+
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode < 500
+                ? error.message
+                : "Failed to update document."
         });
     }
 };
