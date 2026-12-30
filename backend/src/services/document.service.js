@@ -527,3 +527,70 @@ export const deleteWorkspaceDocumentService = async ({
         documentSoftDeleted: remainingLinks === 0
     };
 };
+
+
+export const updateWorkspaceDocumentService = async ({
+    workspaceId,
+    documentId,
+    userId,
+    title,
+    description
+}) => {
+    // Step 1: Verify active workspace membership.
+    await authorizeDocumentUploadService({
+        workspaceId,
+        userId
+    });
+
+    // Step 2: Verify the document is active in this workspace.
+    const workspaceDocument = await prisma.workspaceDocument.findFirst({
+        where: {
+            workspaceId,
+            documentId,
+            deletedAt: null,
+            document: {
+                is: {
+                    status: "ACTIVE",
+                    deletedAt: null
+                }
+            }
+        },
+        select: {
+            documentId: true
+        }
+    });
+
+    if (!workspaceDocument) {
+        throw createServiceError(
+            "Document not found in this workspace.",
+            404
+        );
+    }
+
+    // Step 3: Update only the supplied metadata fields.
+    const data = {};
+
+    if (title !== undefined) {
+        data.title = title.trim();
+    }
+
+    if (description !== undefined) {
+        data.description = description === null
+            ? null
+            : description.trim();
+    }
+
+    return prisma.document.update({
+        where: {
+            id: documentId
+        },
+        data,
+        select: {
+            id: true,
+            title: true,
+            description: true,
+            status: true,
+            updatedAt: true
+        }
+    });
+};

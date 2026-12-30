@@ -12,7 +12,8 @@ import {
     uploadDocument,
     getWorkspaceDocuments,
     downloadWorkspaceDocument,
-    deleteWorkspaceDocument
+    deleteWorkspaceDocument,
+    updateWorkspaceDocument
 } from "../controllers/document.controller.js";
 
 import { authenticateUser } from "../middleware/auth.middleware.js";
@@ -96,6 +97,12 @@ router.delete(
     "/workspaces/:workspaceId/documents/:documentId",
     authenticateUser,
     deleteWorkspaceDocument
+);
+
+router.patch(
+    "/workspaces/:workspaceId/documents/:documentId",
+    authenticateUser,
+    updateWorkspaceDocument
 );
 
 export default router;
