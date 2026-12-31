@@ -161,6 +161,12 @@ export const saveUploadedDocumentService = async ({
             }
         });
 
+        await tx.documentProcessingJob.create({
+            data: {
+                uploadAttemptId: attemptId
+            }
+        });
+
         return {
             document,
             version,
